@@ -1,0 +1,288 @@
+{
+  "name": "Crash reports that read your code",
+  "nodes": [
+    {
+      "name": "Alf crash",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alf-crashes",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "name": "Check the signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "action": "hmac",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "type": "SHA256",
+        "dataPropertyName": "signature",
+        "encoding": "hex"
+      }
+    },
+    {
+      "name": "From Alf, and a crash?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.headers['x-alf-signature'] }}",
+              "rightValue": "=sha256={{ $json.signature }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "c2",
+              "leftValue": "={{ $json.body.event }}",
+              "rightValue": "app_crashed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Open an issue",
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        1260,
+        0
+      ],
+      "parameters": {
+        "resource": "issue",
+        "operation": "create",
+        "owner": {
+          "__rl": true,
+          "mode": "name",
+          "value": "your-github-name"
+        },
+        "repository": {
+          "__rl": true,
+          "mode": "name",
+          "value": "your-repo"
+        },
+        "title": "={{ $json.issueTitle }}",
+        "body": "={{ $json.issueBody }}"
+      }
+    },
+    {
+      "name": "Tell Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "PASTE_YOUR_SLACK_WEBHOOK_URL",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $('Write it up').item.json.slack + '\\n<' + $json.html_url + '|Issue #' + $json.number + '> · <' + $('Write it up').item.json.alfUrl + '|Logs in Alf>' }) }}",
+        "options": {}
+      }
+    },
+    {
+      "name": "Investigate",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        700,
+        0
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.title + '\\n\\n' + $json.body.text }}",
+        "options": {
+          "systemMessage": "A web app on Alf just crashed. You get what Alf sends: what the app printed last, usually a stack trace. Find out why it crashed, so the developer who wrote it can fix it.\n\nRead the app's code with the read_file tool. Paths are from the repository's root; in the app's container that root is /app/, so /app/src/server.js is src/server.js. Start with the app's own frame at the top of the trace, then follow what it calls and imports as far as you need. Skip Node's own frames (node:...) and anything in node_modules.\n\nBase everything on the trace and the files you read. If they don't say, say you can't tell.\n\nAnswer with only a JSON object with these keys:\n\"headline\": what went wrong, in under ten words\n\"where\": the file and line it threw at, like src/app.js:12\n\"summary\": two or three sentences: what happened, and which input or data makes it happen\n\"fix_in_a_sentence\": the change you would make, in one sentence\n\"fix\": that change for a GitHub issue: a sentence or two and a code block (Markdown)\n\"confidence\": \"high\", \"medium\" or \"low\"",
+          "maxIterations": 8
+        }
+      }
+    },
+    {
+      "name": "Claude",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        620,
+        220
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "claude-sonnet-5-5"
+        },
+        "options": {
+          "maxTokensToSample": 2000
+        }
+      }
+    },
+    {
+      "name": "Read a file",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        220
+      ],
+      "parameters": {
+        "toolDescription": "Reads one file of the app's code from its GitHub repository and returns the file's text.",
+        "url": "=https://api.github.com/repos/your-github-name/your-repo/contents/{{ $fromAI('path', 'The file\\'s path from the repository root, like src/server.js', 'string') }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github.raw"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Write it up",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// The agent's answer: a JSON object, as its system message asks.\nconst alf = $('Alf crash').first().json.body;\nconst out = $json.output;\nconst a = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));\n\nconst REPO = 'your-github-name/your-repo';\nconst service = alf.title.split(' ')[0];\nconst [path, line] = a.where.split(':');\nconst fence = '```';\n\nreturn [{ json: {\n  issueTitle: `${service} crashed: ${a.headline}`,\n  issueBody: [\n    `**What happened**\\n${a.summary}`,\n    `**Suggested fix** (${a.confidence} confidence)\\n${a.fix}`,\n    `**Where:** [${a.where}](https://github.com/${REPO}/blob/HEAD/${path}#L${line})`,\n    `<details><summary>What the app printed last</summary>\\n\\n${fence}\\n${alf.text}\\n${fence}\\n</details>`,\n    `Crashed at ${alf.data.at} · [Logs in Alf](${alf.url})`,\n    '_Claude wrote this from the stack trace and the code, by way of n8n. Check it before you trust it._',\n  ].join('\\n\\n'),\n  slack: `*${service} crashed: ${a.headline}*\\n${a.summary}\\n\\n*Likely fix:* ${a.fix_in_a_sentence}`,\n  alfUrl: alf.url,\n} }];"
+      }
+    }
+  ],
+  "connections": {
+    "Alf crash": {
+      "main": [
+        [
+          {
+            "node": "Check the signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check the signature": {
+      "main": [
+        [
+          {
+            "node": "From Alf, and a crash?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From Alf, and a crash?": {
+      "main": [
+        [
+          {
+            "node": "Investigate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Investigate": {
+      "main": [
+        [
+          {
+            "node": "Write it up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write it up": {
+      "main": [
+        [
+          {
+            "node": "Open an issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open an issue": {
+      "main": [
+        [
+          {
+            "node": "Tell Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Investigate",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read a file": {
+      "ai_tool": [
+        [
+          {
+            "node": "Investigate",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
