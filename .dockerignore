@@ -1,0 +1,21 @@
+# Made by `alf launch`: what the image's build leaves out.
+.git
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Dockerfile
+.dockerignore
+alf.toml
+smartalfred.toml
+node_modules
+.next
+.nuxt
+.output
+.svelte-kit
+.turbo
+.vercel
+coverage
+dist
+build
